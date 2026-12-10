@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, persistentSingleTabManager, memoryLocalCache,
          doc, getDoc, setDoc, updateDoc, deleteField, onSnapshot,
          collection, query, where, limit, getDocs, serverTimestamp, runTransaction, deleteDoc, waitForPendingWrites }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -9,6 +9,7 @@ import { firebaseConfig } from "./firebase-config.js";
 import { SEED_DAYS, SEED_LIBRARY } from "./seed.js";
 
 /* ---------- costanti ---------- */
+const FIRST_PAINT_WAIT_MS = 400;   // quanto aspettare il controllo delle programmate prima di mostrare la scheda
 const ADMIN_EMAILS = ["kataxsecret@gmail.com", "andyplay95@gmail.com"];   // da tenere uguale a isAdmin() nelle regole Firestore
 const GROUPS = ["Petto", "Dorso", "Spalle", "Bicipiti", "Tricipiti", "Gambe", "Core"];
 const LIFTS = [
@@ -29,11 +30,36 @@ const tidy = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 let normChanged = false;
 const view = $("#view"), hdr = $("#hdr"), nav = $("#nav");
 
+/* ---------- diagnostica: ?debug=1 tempi, ?cache=single|memory, ?light=1 senza effetti pesanti (=0 per togliere) ---------- */
+function pref(name) {
+  try {
+    const q = new URLSearchParams(location.search).get(name);
+    if (q !== null) { if (q === "0") localStorage.removeItem("scheda:" + name); else localStorage.setItem("scheda:" + name, q); }
+    return localStorage.getItem("scheda:" + name) || "";
+  } catch { return ""; }
+}
+const DEBUG = pref("debug") === "1", CACHE = pref("cache");
+if (pref("light") === "1") document.documentElement.classList.add("light");
+const marks = {};
+function mark(n) {          // millisecondi dall'apertura della pagina (include il download dei moduli)
+  if (marks[n] !== undefined) return;
+  marks[n] = Math.round(performance.now());
+  if (!DEBUG) return;
+  let el = document.getElementById("dbg");
+  if (!el) {
+    el = document.createElement("div"); el.id = "dbg";
+    el.style.cssText = "position:fixed;top:56px;right:4px;z-index:99;background:#000c;color:#0f0;font:11px/1.3 monospace;padding:3px 6px;border-radius:4px;pointer-events:none;white-space:pre";
+    document.body.appendChild(el);
+  }
+  el.textContent = Object.entries(marks).map(([k, v]) => `${k} ${v}ms`).join("\n") + (CACHE ? `\ncache=${CACHE}` : "");
+}
+mark("modulo");
+
 /* ---------- libreria XLSX: caricata dopo l'avvio, mai bloccante ---------- */
 // Prima era un <script> nell'<head>: se il CDN era lento/irraggiungibile la pagina restava bianca fino al timeout.
 const XLSX_URLS = ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
                    "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"];
-let xlsxPromise = null;
+let xlsxPromise = null, xlsxWarm = false;
 function ensureXlsx() {
   if (typeof XLSX !== "undefined") return Promise.resolve(true);
   xlsxPromise ??= (async () => {
@@ -55,9 +81,11 @@ function ensureXlsx() {
 /* ---------- stato ---------- */
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-});
+const db = initializeFirestore(app, { localCache:
+  CACHE === "memory" ? memoryLocalCache()
+  : CACHE === "single" ? persistentLocalCache({ tabManager: persistentSingleTabManager({}) })
+  : persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+let syncOk = null, retriedPerm = false;
 let user = null, activeUid = null, ref = null, unsub = null, plan = null, rendered = false;
 let dirCache = [];   // solo admin: [{uid, email, name, alias}]
 const ui = { tab: "scheda", day: 0, week: 0, edit: false };
@@ -255,13 +283,20 @@ function setExercise(r, name) {
 }
 
 /* ---------- schermate ---------- */
+function setHtml(el, html) { if (el._h === html) return; el._h = html; el.innerHTML = html; }   // contenuto identico = nessuna mutazione (niente tocchi persi su iOS)
+function renderNav() {
+  if (!nav.firstElementChild) nav.innerHTML = [["scheda", "Scheda"], ["calc", "Calcolatore"], ["opz", "Impostazioni"]]
+    .map(([t, l]) => `<button data-a="tab" data-t="${t}">${l}</button>`).join("");
+  for (const b of nav.children) b.classList.toggle("on", b.dataset.t === ui.tab);   // cambia solo la classe: stessi nodi
+}
 function showLogin() {
+  hdr._h = view._h = null;
   hdr.innerHTML = `<b>Scheda allenamento</b>`; nav.innerHTML = "";
   view.innerHTML = `<div class="center"><h1>Scheda allenamento</h1>
     <p>Accedi con Google per aprire la tua scheda.</p>
     <button class="btn" data-a="login">Accedi con Google</button></div>`;
 }
-function showMsg(html) { nav.innerHTML = ""; renderHeader();
+function showMsg(html) { view._h = null; nav.innerHTML = ""; renderHeader();
   view.innerHTML = `<div class="center">${html}</div>`; }
 
 function showOnboarding() {
@@ -273,9 +308,9 @@ function showOnboarding() {
 
 function renderHeader() {
   const isAdmin = ADMIN_EMAILS.includes(user?.email?.toLowerCase());
-  hdr.innerHTML = `<b>${esc(plan?.title || "Scheda allenamento")}</b>
+  setHtml(hdr, `<b>${esc(plan?.title || "Scheda allenamento")}</b>
     <div><span>${esc((user?.displayName || user?.email || "").split(" ")[0])}${isAdmin ? " (Admin)" : ""}</span>
-    <button data-a="logout">Esci</button></div>`;
+    <button data-a="logout">Esci</button></div>`);
 }
 
 function renderAdminSection() {
@@ -300,10 +335,9 @@ function renderAdminSection() {
 
 function render() {
   if (!plan) return;
-  rendered = true; renderHeader();
-  nav.innerHTML = [["scheda", "Scheda"], ["calc", "Calcolatore"], ["opz", "Impostazioni"]]
-    .map(([t, l]) => `<button data-a="tab" data-t="${t}" class="${ui.tab === t ? "on" : ""}">${l}</button>`).join("");
-  view.innerHTML = ui.preview ? viewPreview() : (ui.tab === "scheda" ? viewScheda() : ui.tab === "calc" ? viewCalc() : viewOpz());
+  rendered = true; renderHeader(); renderNav(); mark("schermata");
+  setHtml(view, ui.preview ? viewPreview() : (ui.tab === "scheda" ? viewScheda() : ui.tab === "calc" ? viewCalc() : viewOpz()));
+  if (ui.tab === "opz" && !xlsxWarm) { xlsxWarm = true; setTimeout(ensureXlsx, 800); }   // Excel si scarica solo quando si apre Impostazioni (dove stanno Esporta/Importa)
   if (ui.tab === "calc") updateCalc();
   if (ui.tab === "opz" && !ui.preview) { fillDirList(); fillExtras(); if (extrasFor !== activeUid) loadExtras(); }
 }
@@ -342,7 +376,7 @@ function viewScheda() {
 function noteBoxView(r) {
   return `<div class="erow" style="margin-top:8px"><input type="text" data-f="note" value="${esc(r.note || "")}"
     placeholder="Note (es rack pos. 25)" aria-label="Note esercizio"
-    style="flex:1;font-size:13px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#444);background:transparent;color:inherit"></div>`;
+    style="flex:1;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#444);background:transparent;color:inherit"></div>`;
 }
 
 function cardView(r, w) {
@@ -876,6 +910,9 @@ async function checkScheduled(uid) {
     if (snap.empty) return false;
     const due = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
+    flushSaves();                                       // la scheda e' gia' a schermo: i kg appena scritti devono finire nell'archivio
+    await Promise.race([waitForPendingWrites(db), new Promise((r) => setTimeout(r, 3000))]);
+    if (uid !== activeUid) return false;
     return await activateScheduled(uid, due.at(-1), due.slice(0, -1));
   } catch (e) {
     console.warn("schede programmate:", e.code || e);
@@ -1042,11 +1079,11 @@ async function listenToUid(uid) {
     if (normChanged && activeUid === user?.uid) { normChanged = false; saveStruct(); }
     if (!rendered || prevPid !== plan.planId) autofillLoads();   // carichi dai % della scheda (dal Calcolatore)
     render();
-    setTimeout(ensureXlsx, 1500);                                // dopo la prima schermata: la libreria Excel si scarica in background
   };
 
   unsub = onSnapshot(ref, (snap) => {
     if (uid !== activeUid) return;
+    mark("snapshot");
     if (!snap.exists()) {
       if (snap.metadata.fromCache) showMsg("<p>Connessione in corso...</p>"); else showOnboarding();
       return;
@@ -1055,7 +1092,7 @@ async function listenToUid(uid) {
       held = snap;
       if (!checking) {
         checking = true;
-        Promise.race([checkScheduled(uid), new Promise((r) => setTimeout(() => r(false), 4000))]).then(() => {
+        Promise.race([checkScheduled(uid), new Promise((r) => setTimeout(() => r(false), FIRST_PAINT_WAIT_MS))]).then(() => {
           checking = false;
           if (held && uid === activeUid && !rendered) apply(held);
           held = null;
@@ -1066,6 +1103,11 @@ async function listenToUid(uid) {
     apply(snap);
   }, (err) => {
     console.error("Firestore Error:", err);
+    if (err.code === "permission-denied" && !retriedPerm && syncOk && uid === user?.uid) {   // la verifica poteva non essere ancora arrivata
+      retriedPerm = true;
+      syncOk.then(() => { if (uid === activeUid) listenToUid(uid); }).catch(() => {});
+      return;
+    }
     showMsg(`<h1>Accesso fallito</h1><p>${err.code === "permission-denied"
       ? "Impossibile accedere alla scheda richiesta." : esc(err.message)}</p>
       <button class="btn" data-a="admin-reset">Torna alla Mia Scheda</button>`);
@@ -1113,7 +1155,7 @@ async function handleAction(a, t) {
         await setDoc(ref, clone(newPlan));
         render();
       } catch (e) { onErr(e); } return;
-    case "tab": ui.tab = t.dataset.t; ui.preview = null; saveUi(); if (ui.tab === "opz") loadExtras(); break;
+    case "tab": ui.tab = t.dataset.t; ui.preview = null; window.scrollTo(0, 0); saveUi(); if (ui.tab === "opz") loadExtras(); break;
     case "pv-open": ui.preview = { k: t.dataset.k, id: t.dataset.id }; break;
     case "pv-close": ui.preview = null; break;
     case "sched-new": case "sched-date": case "sched-now": case "sched-del":
@@ -1247,11 +1289,16 @@ onAuthStateChanged(auth, async (u) => {
     ref = null; activeUid = null; dirCache = []; checkedFor = null; held = null; checking = false;
     showLogin(); return;
   }
-  showMsg("<p>Verifica account in corso...</p>");
-  try {   // la scheda si apre solo dopo che UID ed email sono stati registrati/riverificati
-    const sync = registerLogin(u);
-    const esito = await Promise.race([sync.then(() => "ok"), new Promise((r) => setTimeout(() => r("lento"), 6000))]);
-    if (esito === "lento") sync.catch(showSyncError);   // offline: si procede dalla cache, la verifica parte appena torna la rete
+  mark("auth"); retriedPerm = false;
+  const markKey = "scheda:sync:" + u.uid;
+  let known = false; try { known = localStorage.getItem(markKey) === "1"; } catch {}
+  if (!known) showMsg("<p>Verifica account in corso...</p>");
+  syncOk = registerLogin(u).then(() => { try { localStorage.setItem(markKey, "1"); } catch {} mark("verifica"); });
+  if (known) {   // gia' verificato su questo dispositivo: non si aspetta la rete, la verifica gira in background
+    syncOk.catch((e) => { try { localStorage.removeItem(markKey); } catch {} if (user === u) showSyncError(e); });
+  } else try {   // la scheda si apre solo dopo che UID ed email sono stati registrati/riverificati
+    const esito = await Promise.race([syncOk.then(() => "ok"), new Promise((r) => setTimeout(() => r("lento"), 6000))]);
+    if (esito === "lento") syncOk.catch(showSyncError);   // offline: si procede dalla cache, la verifica parte appena torna la rete
   } catch (e) { showSyncError(e); return; }
   if (user !== u) return;                                // nel frattempo c'e' stato un logout/cambio account
   loadDirectory();
