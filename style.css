@@ -27,7 +27,7 @@ nav button.on{color:var(--pri);border-top:3px solid var(--pri);background:rgba(2
 .hint{font-size:12px;color:var(--mut);text-align:right;margin-top:4px}
 .erow{display:flex;gap:6px;margin:6px 0;align-items:center;flex-wrap:wrap}
 .erow select{flex:1;min-width:120px}
-select,input[type=text],input:not([type]){font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0}
+select,input[type=text],input:not([type]){font:inherit;font-size:16px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0}
 select:focus,input:focus{outline:none;border-color:var(--pri)}
 .schemes{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px}
 .schemes label,.erow label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
