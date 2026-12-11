@@ -25,6 +25,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
 const newId = () => "r" + Math.random().toString(36).slice(2, 8);
 const num = (v) => parseFloat(String(v ?? "").replace(",", "."));
 const clone = (o) => JSON.parse(JSON.stringify(o));
+// Note per settimana: una nota vale dalla settimana in cui e' scritta in poi, fino a una nota piu' recente.
+// Il vecchio campo r.note vale come nota di partenza finche' non c'e' una nota per settimana.
+function noteFor(r, w) {
+  let best = -1;
+  for (const k of Object.keys(r.notes || {})) { const n = +k; if (n <= w && n > best) best = n; }
+  return best >= 0 ? r.notes[best] : (r.note || "");
+}
 const nk = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 const tidy = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 let normChanged = false;
@@ -374,7 +381,7 @@ function viewScheda() {
 }
 
 function noteBoxView(r) {
-  return `<div class="erow" style="margin-top:8px"><input type="text" data-f="note" value="${esc(r.note || "")}"
+  return `<div class="erow" style="margin-top:8px"><input type="text" data-f="note" value="${esc(noteFor(r, ui.week))}"
     placeholder="Note (es rack pos. 25)" aria-label="Note esercizio"
     style="flex:1;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#444);background:transparent;color:inherit"></div>`;
 }
@@ -421,7 +428,7 @@ function cardEdit(r, i, n) {
       <select data-f="ex">${exOptions(r)}</select></div>
     <div class="schemes">${Array.from({ length: plan.weeks }, (_, w) =>
       `<label>S${w + 1}<input type="text" data-f="scheme" data-w="${w}" value="${esc(r.scheme[w] || "")}"></label>`).join("")}</div>
-    <div class="erow"><label style="flex:1">Note<input type="text" data-f="note" value="${esc(r.note || "")}"
+    <div class="erow"><label style="flex:1">Note (da S${ui.week + 1} in poi)<input type="text" data-f="note" value="${esc(noteFor(r, ui.week))}"
       placeholder="Posizione rack, macchinario, carrucola, accessori..."></label></div>
     <div class="erow"><label>Rest<input type="text" data-f="rest" value="${esc(r.rest)}" size="6"></label>
       <button data-a="up" data-id="${r.id}" ${i === 0 ? "disabled" : ""}>&uarr;</button>
@@ -1047,7 +1054,7 @@ function viewPreview() {
     (a.days || []).map((d) => `<div class="sec">${esc(d.name)}</div>` + (d.rows || []).map((r) =>
       `<div class="card"><div class="top"><span class="badge" data-g="${esc(r.group)}">${esc(r.group)}</span>
       <span>&#9201; ${esc(r.rest || "-")}</span></div><div class="ex">${esc(r.ex)}</div>
-      ${r.note ? `<div class="hint" style="text-align:left;margin:4px 0">${esc(r.note)}</div>` : ""}
+      ${noteFor(r, weeks - 1) ? `<div class="hint" style="text-align:left;margin:4px 0">${esc(noteFor(r, weeks - 1))}</div>` : ""}
       ${Array.from({ length: weeks }, (_, w) => `<div style="${line}"><span>S${w + 1}</span>
         <span>${esc(r.scheme?.[w] || "-")}</span><b>${esc(kgText(r, w))}</b></div>`).join("")}</div>`).join("")).join("");
 }
