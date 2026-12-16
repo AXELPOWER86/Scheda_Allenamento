@@ -1278,15 +1278,7 @@ if (vv) { vv.addEventListener("resize", pinNav); vv.addEventListener("scroll", p
 document.addEventListener("focusout", () => { [100, 400, 900].forEach((ms) => setTimeout(pinNav, ms)); });
 document.addEventListener("visibilitychange", pinNav);
 window.addEventListener("pageshow", pinNav);
-window.addEventListener("orientationchange", () => setTimeout(pinNav, 400));
-setInterval(pinNav, 1500);                                     // rete di sicurezza: una misura ogni 1,5 s
-/* 5 tocchi rapidi sul titolo in alto: attiva/disattiva i tempi e le misure (?debug=1 non si puo' scrivere nell'app dalla home) */
-let titleTaps = [];
-hdr.addEventListener("click", (e) => {
-  if (e.target.tagName !== "B") return;
-  const now = Date.now(); titleTaps = titleTaps.filter((t) => now - t < 3000); titleTaps.push(now);
-  if (titleTaps.length >= 5) { try { if (DEBUG) localStorage.removeItem("scheda:debug"); else localStorage.setItem("scheda:debug", "1"); } catch {} location.reload(); }
-});
+view.addEventListener("focusout", () => { hist.typing = null; });
 
 $("#importFile").addEventListener("change", async (e) => {
   const file = e.target.files[0]; e.target.value = "";
