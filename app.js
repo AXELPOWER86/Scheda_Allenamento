@@ -1253,6 +1253,40 @@ document.addEventListener("click", (e) => { const t = e.target.closest("[data-a]
 view.addEventListener("input", onInput);
 view.addEventListener("change", onChange);
 view.addEventListener("focusout", () => { hist.typing = null; });
+/* barra tab: su iOS puo' restare a meta' schermo (dopo la tastiera). La riallineo al bordo basso della vista visibile. */
+const vv = window.visualViewport;
+function pinNav() {
+  if (!vv || !nav.firstElementChild) return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  if (typing) return;                                          // tastiera aperta: non si tocca nulla
+  nav.style.transform = "";                                    // misura dalla posizione naturale
+  const natural = nav.getBoundingClientRect().bottom;
+  const delta = vv.offsetTop + vv.height - natural;
+  const stuck = Math.abs(delta) > 120;                         // normale: ~0; bloccata a meta' schermo: centinaia di px
+  if (stuck) nav.style.transform = `translateY(${Math.round(delta)}px)`;
+  if (DEBUG) {
+    let el = document.getElementById("dbg2");
+    if (!el) {
+      el = document.createElement("div"); el.id = "dbg2";
+      el.style.cssText = "position:fixed;top:56px;left:4px;z-index:99;background:#000c;color:#0f0;font:11px/1.3 monospace;padding:3px 6px;border-radius:4px;pointer-events:none;white-space:pre";
+      document.body.appendChild(el);
+    }
+    el.textContent = `inner ${innerHeight}  vv ${Math.round(vv.height)}  top ${Math.round(vv.offsetTop)}  scala ${vv.scale.toFixed(2)}\nbarra ${Math.round(natural)}  correzione ${stuck ? Math.round(delta) : 0}`;
+  }
+}
+if (vv) { vv.addEventListener("resize", pinNav); vv.addEventListener("scroll", pinNav); }
+document.addEventListener("focusout", () => { [100, 400, 900].forEach((ms) => setTimeout(pinNav, ms)); });
+document.addEventListener("visibilitychange", pinNav);
+window.addEventListener("pageshow", pinNav);
+window.addEventListener("orientationchange", () => setTimeout(pinNav, 400));
+setInterval(pinNav, 1500);                                     // rete di sicurezza: una misura ogni 1,5 s
+/* 5 tocchi rapidi sul titolo in alto: attiva/disattiva i tempi e le misure (?debug=1 non si puo' scrivere nell'app dalla home) */
+let titleTaps = [];
+hdr.addEventListener("click", (e) => {
+  if (e.target.tagName !== "B") return;
+  const now = Date.now(); titleTaps = titleTaps.filter((t) => now - t < 3000); titleTaps.push(now);
+  if (titleTaps.length >= 5) { try { if (DEBUG) localStorage.removeItem("scheda:debug"); else localStorage.setItem("scheda:debug", "1"); } catch {} location.reload(); }
+});
 
 $("#importFile").addEventListener("change", async (e) => {
   const file = e.target.files[0]; e.target.value = "";
