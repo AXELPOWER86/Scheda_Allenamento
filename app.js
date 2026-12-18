@@ -1253,6 +1253,13 @@ document.addEventListener("click", (e) => { const t = e.target.closest("[data-a]
 view.addEventListener("input", onInput);
 view.addEventListener("change", onChange);
 view.addEventListener("focusout", () => { hist.typing = null; });
+/* tastiera aperta: la barra tab si nasconde (mai sopra la tastiera, sempre "sotto"); riappare a tastiera chiusa */
+const isTextField = (el) => !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
+  (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|file|range|color)$/.test(el.type)));
+document.addEventListener("focusin", (e) => { if (isTextField(e.target)) document.body.classList.add("typing"); });
+document.addEventListener("focusout", () => setTimeout(() => {   // attesa: la tastiera deve finire di chiudersi
+  if (!isTextField(document.activeElement)) document.body.classList.remove("typing");
+}, 350));
 
 $("#importFile").addEventListener("change", async (e) => {
   const file = e.target.files[0]; e.target.value = "";
