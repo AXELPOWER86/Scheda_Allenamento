@@ -247,7 +247,7 @@ function normalize(p) {
     p.library[g] = out;
   }
   p.days.forEach((d) => { d.rows ??= []; d.rows.forEach((r) => {
-    r.id ??= newId(); r.scheme ??= []; r.rest ??= ""; r.ex ??= ""; r.note ??= "";
+    r.id ??= newId(); r.scheme ??= []; r.rest ??= ""; r.ex ??= ""; r.note ??= ""; r.notes ??= {};
     while (r.scheme.length < p.weeks) r.scheme.push("");
     const grp = GROUPS.find((g) => nk(g) === nk(r.group));
     if (grp && grp !== r.group) { r.group = grp; normChanged = true; }
@@ -284,7 +284,7 @@ function setExercise(r, name) {
   if (r.ex && r.ex !== name && hasKg(r.id) &&
       confirm("Su questa riga hai gia' dei kg segnati.\nOK = azzerali (l'esercizio cambia)\nAnnulla = mantienili")) {
     clearRowKg(r.id);
-    r.note = "";
+    r.note = ""; r.notes = {};
   }
   r.ex = name;
 }
@@ -327,6 +327,7 @@ function renderAdminSection() {
   const currentKey = cur?.email || cur?.alias || "";
   return `<div class="admin-card" style="margin-top:20px;">
     <h3>Pannello Amministrazione Clienti</h3>
+    <div class="erow" style="margin-bottom:8px"><button class="btn ghost" data-a="set-reminder" style="padding:4px 8px;font-size:12px">&#9998; Promemoria ${isViewingOther ? "di questo utente" : "(il mio)"}</button></div>
     <div class="erow">
       <input type="text" id="adminTargetUid" list="adminUsers" placeholder="Email, alias o UID" value="${isViewingOther ? esc(currentKey || activeUid) : ""}" style="flex:1">
       <datalist id="adminUsers"></datalist>
@@ -519,7 +520,7 @@ async function exportToExcel(src, meta = {}) {
           row.push(kgMap[kgKey(r.id, w, 0)] || "");
         }
       }
-      row.push(r.rest || "", r.note || "");
+      row.push(r.rest || "", noteFor(r, p.weeks - 1));
       sheetData.push(row);
     });
   });
@@ -1155,6 +1156,19 @@ async function handleAction(a, t) {
       } catch (e) { onErr(e); }
       return;
     }
+    case "set-reminder": {
+      if (!activeUid) return;
+      try {
+        const rRef = doc(db, "users", activeUid, "reminder", "main");
+        const cur = (await getDoc(rRef)).data()?.text || "";
+        const v = prompt("Messaggio promemoria (vuoto = testo di default, max 200 caratteri):", cur);
+        if (v === null) return;
+        const text = v.trim().slice(0, 200);
+        if (text) await setDoc(rRef, { text }); else await deleteDoc(rRef);
+        toast(text ? "Promemoria salvato." : "Promemoria riportato al testo di default.");
+      } catch (e) { onErr(e); }
+      return;
+    }
     case "seed": case "empty":
       try {
         const newPlan = buildPlan(a === "seed");
@@ -1253,19 +1267,38 @@ document.addEventListener("click", (e) => { const t = e.target.closest("[data-a]
 view.addEventListener("input", onInput);
 view.addEventListener("change", onChange);
 view.addEventListener("focusout", () => { hist.typing = null; });
-/* promemoria: all'apertura e dopo piu' di 5 minuti in background; si chiude con un tap ovunque o con la X */
-const REMINDER_TEXT = "RICORDATI DI AGGIORNARE I PESI E DI CHIACCHERARE POCO";
-let reminderShown = false, hiddenAt = 0;
+/* promemoria: all'apertura e dopo piu' di 5 minuti in background; testo scelto dall'admin per ogni utente (vuoto = default) */
+const REMINDER_DEFAULT = "RICORDATI DI AGGIORNARE I PESI E DI CHIACCHERARE POCO";
 const REMINDER_AFTER_MS = 5 * 60 * 1000;                       // ricompare solo dopo piu' di 5 minuti in background
-function showReminder() {
-  if (!user || document.getElementById("reminder")) return;
-  const el = document.createElement("div");
-  el.id = "reminder"; el.setAttribute("role", "alertdialog"); el.setAttribute("aria-label", REMINDER_TEXT);
-  el.style.cssText = "position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.86);-webkit-tap-highlight-color:transparent";
-  el.innerHTML = `<div style="position:relative;width:100%;max-width:420px;box-sizing:border-box;padding:48px 24px 32px;border:2px solid var(--pri);border-radius:18px;background:var(--card);text-align:center;font:700 28px/1.25 var(--font-display);letter-spacing:.04em;color:var(--ink);box-shadow:0 0 40px rgba(255,102,0,.35)">
-    <button type="button" aria-label="Chiudi" style="position:absolute;top:4px;right:4px;width:48px;height:48px;border:0;background:none;color:var(--ink);font-size:30px;line-height:1;cursor:pointer">&times;</button>${esc(REMINDER_TEXT)}</div>`;
-  el.addEventListener("click", () => el.remove());             // il tap ovunque (X compresa) chiude
-  document.body.appendChild(el);
+let reminderShown = false, reminderBusy = false, hiddenAt = 0;
+async function reminderText() {                                // testo dell'utente che usa il telefono; assente/errore/lento -> ultimo salvato o default
+  const key = "scheda:reminder:" + user.uid;
+  let cached = null; try { cached = localStorage.getItem(key); } catch {}
+  const fresh = getDoc(doc(db, "users", user.uid, "reminder", "main"))
+    .then((s) => { const t = String(s.data()?.text ?? "").trim(); try { localStorage.setItem(key, t); } catch {} return t; })
+    .catch(() => null);
+  const first = await Promise.race([fresh, new Promise((r) => setTimeout(() => r(null), 700))]);
+  return { text: first ?? cached ?? "", fresh };
+}
+async function showReminder() {
+  if (!user || reminderBusy || document.getElementById("reminder")) return;
+  reminderBusy = true;
+  try {
+    const { text, fresh } = await reminderText();
+    if (!user || document.getElementById("reminder")) return;
+    const el = document.createElement("div");
+    el.id = "reminder"; el.setAttribute("role", "alertdialog");
+    el.style.cssText = "position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.86);-webkit-tap-highlight-color:transparent";
+    el.innerHTML = `<div style="position:relative;width:100%;max-width:420px;box-sizing:border-box;padding:48px 24px 32px;border:2px solid var(--pri);border-radius:18px;background:var(--card);text-align:center;font:700 28px/1.25 var(--font-display);letter-spacing:.04em;color:var(--ink);box-shadow:0 0 40px rgba(255,102,0,.35)">
+      <button type="button" aria-label="Chiudi" style="position:absolute;top:4px;right:4px;width:48px;height:48px;border:0;background:none;color:var(--ink);font-size:30px;line-height:1;cursor:pointer">&times;</button><span id="reminderMsg"></span></div>`;
+    const msg = el.querySelector("#reminderMsg");
+    const setText = (t) => { msg.textContent = t || REMINDER_DEFAULT; el.setAttribute("aria-label", msg.textContent); };
+    setText(text);
+    el.addEventListener("click", () => el.remove());           // il tap ovunque (X compresa) chiude
+    document.body.appendChild(el);
+    fresh.then((t) => { if (t !== null && el.isConnected) setText(t); });   // risposta arrivata dopo: aggiorna il testo a vista
+  } catch (e) { console.warn("promemoria:", e); }
+  finally { reminderBusy = false; }
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
