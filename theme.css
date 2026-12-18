@@ -227,3 +227,4 @@ nav button.on{color:#ff9a45;text-shadow:0 0 10px rgba(255,102,0,.75);
 header{box-shadow:0 3px 16px rgba(255,102,0,.55)}
 select:focus,input:focus,.kg input[type=text]:focus,.sk input:focus{
   border-color:#ff7a26;box-shadow:0 0 0 1px #ff6a12,0 0 14px rgba(255,102,0,.55)}
+body.typing nav{display:none}
