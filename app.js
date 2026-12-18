@@ -342,7 +342,7 @@ function renderAdminSection() {
 
 function render() {
   if (!plan) return;
-  rendered = true; renderHeader(); renderNav(); mark("schermata");
+  if (!reminderShown) { reminderShown = true; showReminder(); } rendered = true; renderHeader(); renderNav(); mark("schermata");
   setHtml(view, ui.preview ? viewPreview() : (ui.tab === "scheda" ? viewScheda() : ui.tab === "calc" ? viewCalc() : viewOpz()));
   if (ui.tab === "opz" && !xlsxWarm) { xlsxWarm = true; setTimeout(ensureXlsx, 800); }   // Excel si scarica solo quando si apre Impostazioni (dove stanno Esporta/Importa)
   if (ui.tab === "calc") updateCalc();
@@ -1253,6 +1253,25 @@ document.addEventListener("click", (e) => { const t = e.target.closest("[data-a]
 view.addEventListener("input", onInput);
 view.addEventListener("change", onChange);
 view.addEventListener("focusout", () => { hist.typing = null; });
+/* promemoria: all'apertura e dopo piu' di 5 minuti in background; si chiude con un tap ovunque o con la X */
+const REMINDER_TEXT = "RICORDATI DI AGGIORNARE I PESI E DI CHIACCHERARE POCO";
+let reminderShown = false, hiddenAt = 0;
+const REMINDER_AFTER_MS = 5 * 60 * 1000;                       // ricompare solo dopo piu' di 5 minuti in background
+function showReminder() {
+  if (!user || document.getElementById("reminder")) return;
+  const el = document.createElement("div");
+  el.id = "reminder"; el.setAttribute("role", "alertdialog"); el.setAttribute("aria-label", REMINDER_TEXT);
+  el.style.cssText = "position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.86);-webkit-tap-highlight-color:transparent";
+  el.innerHTML = `<div style="position:relative;width:100%;max-width:420px;box-sizing:border-box;padding:48px 24px 32px;border:2px solid var(--pri);border-radius:18px;background:var(--card);text-align:center;font:700 28px/1.25 var(--font-display);letter-spacing:.04em;color:var(--ink);box-shadow:0 0 40px rgba(255,102,0,.35)">
+    <button type="button" aria-label="Chiudi" style="position:absolute;top:4px;right:4px;width:48px;height:48px;border:0;background:none;color:var(--ink);font-size:30px;line-height:1;cursor:pointer">&times;</button>${esc(REMINDER_TEXT)}</div>`;
+  el.addEventListener("click", () => el.remove());             // il tap ovunque (X compresa) chiude
+  document.body.appendChild(el);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+  if (away > REMINDER_AFTER_MS) showReminder();
+});
 /* tastiera aperta: la barra tab si nasconde (mai sopra la tastiera, sempre "sotto"); riappare a tastiera chiusa */
 const isTextField = (el) => !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
   (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|file|range|color)$/.test(el.type)));
