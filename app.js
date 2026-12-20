@@ -155,7 +155,7 @@ const manualKeys = new Set();   // caselle kg toccate a mano in questa sessione:
 // Scrive nelle caselle kg i carichi calcolati dai %. Una casella gia' compilata NON viene mai toccata, tranne quando
 // cambi un massimale nel Calcolatore (prevRm = massimali precedenti) e il valore e' ancora quello automatico non modificato.
 function autofillLoads(prevRm = null) {
-  if (!plan || activeUid !== user?.uid) return false;
+  if (!plan || (activeUid !== user?.uid && !isAdminUser())) return false;   // propria scheda, oppure admin su un cliente
   let changed = false;
   for (const d of plan.days) for (const r of d.rows) {
     const lk = liftOf(r.ex); if (!lk) continue;
@@ -1160,12 +1160,16 @@ async function handleAction(a, t) {
       if (!activeUid) return;
       try {
         const rRef = doc(db, "users", activeUid, "reminder", "main");
-        const cur = (await getDoc(rRef)).data()?.text || "";
-        const v = prompt("Messaggio promemoria (vuoto = testo di default, max 200 caratteri):", cur);
+        const cd = (await getDoc(rRef)).data() || {};
+        const v = prompt("Messaggio promemoria (vuoto = testo di default, max 200 caratteri):", cd.text || "");
         if (v === null) return;
+        const m = prompt("Dopo quanti minuti in background deve riapparire? (vuoto = 5; da 1 a 1440):", cd.minutes ? String(cd.minutes) : "");
+        if (m === null) return;
         const text = v.trim().slice(0, 200);
-        if (text) await setDoc(rRef, { text }); else await deleteDoc(rRef);
-        toast(text ? "Promemoria salvato." : "Promemoria riportato al testo di default.");
+        const minutes = m.trim() === "" ? null : Math.round(num(m));
+        if (minutes !== null && !(minutes >= 1 && minutes <= 1440)) return toast("Minuti non validi: da 1 a 1440.");
+        if (!text && minutes === null) await deleteDoc(rRef); else await setDoc(rRef, { text, minutes: minutes ?? 5 });
+        toast(!text && minutes === null ? "Promemoria riportato ai valori di default." : "Promemoria salvato.");
       } catch (e) { onErr(e); }
       return;
     }
@@ -1271,11 +1275,17 @@ view.addEventListener("focusout", () => { hist.typing = null; });
 const REMINDER_DEFAULT = "RICORDATI DI AGGIORNARE I PESI E DI CHIACCHERARE POCO";
 const REMINDER_AFTER_MS = 5 * 60 * 1000;                       // ricompare solo dopo piu' di 5 minuti in background
 let reminderShown = false, reminderBusy = false, hiddenAt = 0;
+let reminderAfterMs = REMINDER_AFTER_MS;                       // valore scelto dall'admin per questo utente (campo "minutes")
+const setReminderMinutes = (m) => { reminderAfterMs = Number.isInteger(m) && m >= 1 && m <= 1440 ? m * 60 * 1000 : REMINDER_AFTER_MS; };
 async function reminderText() {                                // testo dell'utente che usa il telefono; assente/errore/lento -> ultimo salvato o default
   const key = "scheda:reminder:" + user.uid;
-  let cached = null; try { cached = localStorage.getItem(key); } catch {}
+  let cached = null; try { cached = localStorage.getItem(key); setReminderMinutes(+localStorage.getItem(key + ":min")); } catch {}
   const fresh = getDoc(doc(db, "users", user.uid, "reminder", "main"))
-    .then((s) => { const t = String(s.data()?.text ?? "").trim(); try { localStorage.setItem(key, t); } catch {} return t; })
+    .then((s) => {
+      const d = s.data() || {}, t = String(d.text ?? "").trim();
+      try { localStorage.setItem(key, t); localStorage.setItem(key + ":min", String(d.minutes ?? "")); } catch {}
+      setReminderMinutes(d.minutes); return t;
+    })
     .catch(() => null);
   const first = await Promise.race([fresh, new Promise((r) => setTimeout(() => r(null), 700))]);
   return { text: first ?? cached ?? "", fresh };
@@ -1303,7 +1313,7 @@ async function showReminder() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
   const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
-  if (away > REMINDER_AFTER_MS) showReminder();
+  if (away > reminderAfterMs) showReminder();
 });
 /* tastiera aperta: la barra tab si nasconde (mai sopra la tastiera, sempre "sotto"); riappare a tastiera chiusa */
 const isTextField = (el) => !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
