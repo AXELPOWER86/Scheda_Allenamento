@@ -1156,23 +1156,9 @@ async function handleAction(a, t) {
       } catch (e) { onErr(e); }
       return;
     }
-    case "set-reminder": {
-      if (!activeUid) return;
-      try {
-        const rRef = doc(db, "users", activeUid, "reminder", "main");
-        const cd = (await getDoc(rRef)).data() || {};
-        const v = prompt("Messaggio promemoria (vuoto = testo di default, max 200 caratteri):", cd.text || "");
-        if (v === null) return;
-        const m = prompt("Dopo quanti minuti in background deve riapparire? (vuoto = 5; da 1 a 1440):", cd.minutes ? String(cd.minutes) : "");
-        if (m === null) return;
-        const text = v.trim().slice(0, 200);
-        const minutes = m.trim() === "" ? null : Math.round(num(m));
-        if (minutes !== null && !(minutes >= 1 && minutes <= 1440)) return toast("Minuti non validi: da 1 a 1440.");
-        if (!text && minutes === null) await deleteDoc(rRef); else await setDoc(rRef, { text, minutes: minutes ?? 5 });
-        toast(!text && minutes === null ? "Promemoria riportato ai valori di default." : "Promemoria salvato.");
-      } catch (e) { onErr(e); }
+        case "set-reminder":
+      openReminderEditor();
       return;
-    }
     case "seed": case "empty":
       try {
         const newPlan = buildPlan(a === "seed");
@@ -1271,7 +1257,48 @@ document.addEventListener("click", (e) => { const t = e.target.closest("[data-a]
 view.addEventListener("input", onInput);
 view.addEventListener("change", onChange);
 view.addEventListener("focusout", () => { hist.typing = null; });
+
 /* promemoria: all'apertura e dopo piu' di 5 minuti in background; testo scelto dall'admin per ogni utente (vuoto = default) */
+function openReminderEditor() {
+  if (!activeUid || document.getElementById("remEdit")) return;
+  const uid = activeUid, rRef = doc(db, "users", uid, "reminder", "main");
+  const el = document.createElement("div");
+  el.id = "remEdit"; el.className = "overlay";
+  el.innerHTML = `<div class="card dlg" role="dialog" aria-modal="true" aria-label="Promemoria">
+      <div class="sec">Promemoria</div>
+      <label>Messaggio (vuoto = testo di default)
+        <textarea id="remText" rows="4" maxlength="200" disabled placeholder="Caricamento..."></textarea></label>
+      <label>Riappare dopo (minuti in background, vuoto = 5)
+        <input type="text" id="remMin" inputmode="numeric" maxlength="4" disabled></label>
+      <div class="erow dlg-btns">
+        <button type="button" class="btn ghost" id="remCancel">Annulla</button>
+        <button type="button" class="btn" id="remSave" disabled>Salva</button>
+      </div>
+    </div>`;
+  const q = (sel) => el.querySelector(sel);
+  const txt = q("#remText"), min = q("#remMin"), save = q("#remSave");
+  q("#remCancel").onclick = () => el.remove();
+  save.onclick = async () => {
+    const text = txt.value.trim().slice(0, 200);
+    const minutes = min.value.trim() === "" ? null : Math.round(num(min.value));
+    if (minutes !== null && !(minutes >= 1 && minutes <= 1440)) return toast("Minuti non validi: da 1 a 1440.");
+    save.disabled = true;
+    try {
+      if (!text && minutes === null) await deleteDoc(rRef); else await setDoc(rRef, { text, minutes: minutes ?? 5 });
+      el.remove();
+      toast(!text && minutes === null ? "Promemoria riportato ai valori di default." : "Promemoria salvato.");
+    } catch (e) { save.disabled = false; onErr(e); }
+  };
+  document.body.appendChild(el);                             // il popup compare subito, i dati arrivano dopo
+  getDoc(rRef).then((s) => {
+    const d = s.data() || {};
+    txt.value = d.text || ""; min.value = d.minutes ? String(d.minutes) : ""; txt.placeholder = "";
+    txt.disabled = min.disabled = save.disabled = false;
+  }).catch((e) => { el.remove(); onErr(e); });
+}
+
+/* promemoria: all'apertura e dopo piu' di 5 minuti in background; testo scelto dall'admin per ogni utente (vuoto = default) */
+
 const REMINDER_DEFAULT = "RICORDATI DI AGGIORNARE I PESI E DI CHIACCHERARE POCO";
 const REMINDER_AFTER_MS = 5 * 60 * 1000;                       // ricompare solo dopo piu' di 5 minuti in background
 let reminderShown = false, reminderBusy = false, hiddenAt = 0;
