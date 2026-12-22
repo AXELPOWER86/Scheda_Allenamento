@@ -228,3 +228,12 @@ header{box-shadow:0 3px 16px rgba(255,102,0,.55)}
 select:focus,input:focus,.kg input[type=text]:focus,.sk input:focus{
   border-color:#ff7a26;box-shadow:0 0 0 1px #ff6a12,0 0 14px rgba(255,102,0,.55)}
 body.typing nav{display:none}
+
+/* ---- popup modifica promemoria ---- */
+.overlay{position:fixed;inset:0;z-index:8;display:flex;overflow-y:auto;padding:16px;background:rgba(0,0,0,.8)}
+.dlg{width:100%;max-width:420px;margin:auto;border-color:var(--o2)}
+.dlg label{display:flex;flex-direction:column;gap:4px;margin-top:12px;font-size:13px;color:var(--mut)}
+.dlg textarea{font:inherit;font-size:16px;width:100%;resize:vertical;padding:8px;color:var(--ink);background:linear-gradient(180deg,#282828,#1e1e1e);border:1px solid var(--line);border-radius:8px}
+.dlg textarea:focus{outline:none;border-color:#ff7a26;box-shadow:0 0 0 1px #ff6a12,0 0 14px rgba(255,102,0,.55)}
+.dlg-btns{justify-content:flex-end;margin-top:14px}
+.dlg .btn:disabled{opacity:.45;cursor:default}
