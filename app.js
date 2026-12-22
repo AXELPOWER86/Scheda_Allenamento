@@ -1327,7 +1327,7 @@ async function showReminder() {
     el.id = "reminder"; el.setAttribute("role", "alertdialog");
     el.style.cssText = "position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.86);-webkit-tap-highlight-color:transparent";
     el.innerHTML = `<div style="position:relative;width:100%;max-width:420px;box-sizing:border-box;padding:48px 24px 32px;border:2px solid var(--pri);border-radius:18px;background:var(--card);text-align:center;font:700 28px/1.25 var(--font-display);letter-spacing:.04em;color:var(--ink);box-shadow:0 0 40px rgba(255,102,0,.35)">
-      <button type="button" aria-label="Chiudi" style="position:absolute;top:4px;right:4px;width:48px;height:48px;border:0;background:none;color:var(--ink);font-size:30px;line-height:1;cursor:pointer">&times;</button><span id="reminderMsg"></span></div>`;
+      <button type="button" aria-label="Chiudi" style="position:absolute;top:4px;right:4px;width:48px;height:48px;border:0;background:none;color:var(--ink);font-size:30px;line-height:1;cursor:pointer">&times;</button><span id="reminderMsg" style="display:block;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere"></span></div>`;
     const msg = el.querySelector("#reminderMsg");
     const setText = (t) => { msg.textContent = t || REMINDER_DEFAULT; el.setAttribute("aria-label", msg.textContent); };
     setText(text);
